@@ -58,6 +58,7 @@ local clipboardWrite = setclipboard or toclipboard or set_clipboard
 
 local autoAim, showOn, recOn = false, true, false
 local menuOpen = false
+local ready = false
 local aimRotation
 local lockedEntry
 local walking, gaveUp = false, false
@@ -142,6 +143,23 @@ local function textBox(parent, props)
 	for key, value in pairs(props or {}) do object[key] = value end
 	return object
 end
+
+local loadOverlay = make("CanvasGroup", {
+	Name = "Loading", BackgroundColor3 = Color3.new(0, 0, 0), BackgroundTransparency = 0.35, BorderSizePixel = 0,
+	Size = UDim2.fromScale(1, 1), ZIndex = 100, Active = true,
+}, gui)
+make("TextLabel", {
+	BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, -16),
+	Size = UDim2.fromOffset(400, 36), Font = CONFIG.font, TextSize = 28, TextColor3 = Color3.new(1, 1, 1),
+	Text = "GRENADE HELPER",
+}, loadOverlay)
+local loadTrack = make("Frame", {
+	AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0.5, 18), Size = UDim2.fromOffset(220, 3),
+	BackgroundColor3 = Color3.fromRGB(70, 70, 70), BorderSizePixel = 0,
+}, loadOverlay)
+local loadFill = make("Frame", {
+	Size = UDim2.fromScale(0, 1), BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0,
+}, loadTrack)
 
 local function adorn(class, props)
 	props.Adornee = terrain
@@ -331,7 +349,7 @@ make("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.Layo
 
 local handle = make("TextButton", {
 	Name = "Handle", AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 0), Size = UDim2.fromOffset(150, 26),
-	BackgroundTransparency = 1, Text = "", AutoButtonColor = false,
+	BackgroundTransparency = 1, Text = "", AutoButtonColor = false, Visible = false,
 }, gui)
 make("Frame", {
 	AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 8), Size = UDim2.fromOffset(56, 3),
@@ -613,6 +631,7 @@ local function hideAll()
 end
 
 local function frame()
+	if not ready then return end
 	camera = workspaceService.CurrentCamera or camera
 	if not camera then return end
 
@@ -649,12 +668,13 @@ local function frame()
 				end
 				if not gaveUp then
 					walking = true
-					humanoid:MoveTo(Vector3.new(entry.stand.X, root.Position.Y, entry.stand.Z))
+					local flat = Vector3.new(entry.stand.X - root.Position.X, 0, entry.stand.Z - root.Position.Z)
+					humanoid:Move(flat.Unit * math.clamp(standDistance / 3, 0.15, 1), false)
 				end
 			end
 			if walking and (standDistance <= CONFIG.arriveDistance or gaveUp) then
 				walking = false
-				humanoid:MoveTo(root.Position)
+				humanoid:Move(Vector3.zero, false)
 			end
 		end
 	end
@@ -723,8 +743,7 @@ bind(aimButton.Activated, function()
 	if not autoAim and walking then
 		local character = localPlayer.Character
 		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-		local root = character and character:FindFirstChild("HumanoidRootPart")
-		if humanoid and root then pcall(function() humanoid:MoveTo(root.Position) end) end
+		if humanoid then pcall(function() humanoid:Move(Vector3.zero, false) end) end
 	end
 	resetAuto()
 	paintButtons()
@@ -806,4 +825,15 @@ end
 runService:BindToRenderStep(BIND_NAME, Enum.RenderPriority.Last.Value, function()
 	local ok, err = pcall(frame)
 	if not ok then warn("[LineupGuide] " .. tostring(err)) end
+end)
+
+task.spawn(function()
+	tweenService:Create(loadFill, TweenInfo.new(3, Enum.EasingStyle.Linear), { Size = UDim2.fromScale(1, 1) }):Play()
+	task.wait(3)
+	if not gui.Parent then return end
+	ready = true
+	handle.Visible = true
+	tweenService:Create(loadOverlay, TweenInfo.new(0.5, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { GroupTransparency = 1 }):Play()
+	task.wait(0.55)
+	pcall(function() loadOverlay:Destroy() end)
 end)
