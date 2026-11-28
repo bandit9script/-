@@ -1,12 +1,3 @@
--- Lineup Guide 3D (mobile)
--- Белая полоска сверху экрана: тап — меню выезжает вниз, ещё тап — уезжает обратно.
--- В меню: AIM (идёт на точку стойки и наводит камеру), SHOW (3D-метки), REC (запись),
--- поле OUTPUT (записанные конфиги, можно скопировать), поле PASTE (вставка чужих конфигов),
--- список CONFIGS (у каждого справа кнопка LOAD/ON — можно включить несколько сразу).
--- REC включает на экране кнопку GET: она сохраняет, где ты стоишь и куда смотришь.
--- Метки в мире — настоящие 3D-объекты, привязаны к координатам.
--- Повторный запуск скрипта заменяет предыдущий. Красный ✕ в меню выгружает скрипт.
-
 local V = Vector3.new
 
 local DEFAULTS = {
@@ -26,25 +17,28 @@ local DEFAULTS = {
 local PLACE_ID = 114234929420007
 
 local CONFIG = {
-	standTolerance = 1.5, -- стадов от точки, когда считается "встал"
-	aimToleranceDeg = 0.8, -- градусов между взглядом камеры и точкой, когда считается "навёлся"
-	standRadius = 1.5, -- радиус круга на земле, в стадах
-	poleHeight = 7, -- высота столба над точкой стойки
-	eyeHeight = 1.5, -- на сколько выше root начинается луч до точки прицела
-	aimSmoothing = 0.45, -- 0..1, доля пути к цели за кадр у авто-наводки
-	arriveDistance = 0.2, -- стадов: ближе этого персонаж считается дошедшим до точки стойки
-	stuckSeconds = 2.5, -- сколько секунд без продвижения, прежде чем автоход сдаётся
-	recordRayLength = 1000, -- дальность луча взгляда при записи
-	recordFallbackDistance = 300, -- если луч взгляда ни во что не попал (небо), точка ставится на таком расстоянии
-	accent = Color3.fromRGB(80, 170, 255),
-	good = Color3.fromRGB(80, 255, 120),
-	warn = Color3.fromRGB(255, 190, 70),
-	bad = Color3.fromRGB(255, 95, 95),
-	off = Color3.fromRGB(70, 74, 84),
-	bg = Color3.fromRGB(18, 20, 26),
-	card = Color3.fromRGB(30, 33, 42),
-	stroke = Color3.fromRGB(60, 66, 80),
-	muted = Color3.fromRGB(150, 156, 170),
+	standTolerance = 1.5,
+	aimToleranceDeg = 0.8,
+	standRadius = 1.5,
+	poleHeight = 7,
+	eyeHeight = 1.5,
+	aimSmoothing = 0.45,
+	arriveDistance = 0.2,
+	stuckSeconds = 2.5,
+	recordRayLength = 1000,
+	recordFallbackDistance = 300,
+	accent = Color3.fromRGB(235, 235, 235),
+	dim = Color3.fromRGB(120, 120, 120),
+	good = Color3.fromRGB(110, 230, 140),
+	warn = Color3.fromRGB(230, 180, 80),
+	bad = Color3.fromRGB(230, 90, 90),
+	bg = Color3.fromRGB(14, 14, 14),
+	card = Color3.fromRGB(26, 26, 26),
+	line = Color3.fromRGB(56, 56, 56),
+	text = Color3.fromRGB(235, 235, 235),
+	muted = Color3.fromRGB(130, 130, 130),
+	black = Color3.fromRGB(10, 10, 10),
+	font = Enum.Font.RobotoMono,
 }
 
 local env = getgenv and getgenv() or _G
@@ -64,15 +58,15 @@ local clipboardWrite = setclipboard or toclipboard or set_clipboard
 
 local autoAim, showOn, recOn = false, true, false
 local menuOpen = false
-local aimRotation -- собственный поворот авто-наводки (камера игры каждый кадр затирает свой)
-local lockedEntry -- запись, выбранная в момент нажатия AIM (не меняется, пока идёшь)
+local aimRotation
+local lockedEntry
 local walking, gaveUp = false, false
 local bestDistance, progressAt = math.huge, 0
 local lastListUpdate = 0
 local recCount = 0
 local connections = {}
-local configs = {} -- записи: name, stand, ground, aim, item, note, placeId, key, enabled, row, toggle, sub
-local keys = {} -- ключи уже добавленных записей (по координатам), чтобы не плодить дубликаты
+local configs = {}
+local keys = {}
 local BIND_NAME = "LineupGuide_" .. tostring(math.random(1000, 9999))
 
 local function bind(signal, callback)
@@ -84,8 +78,6 @@ local function resetAuto()
 	bestDistance, progressAt = math.huge, 0
 	aimRotation = nil
 end
-
--- ── базовые помощники интерфейса ──────────────────────────────────────────────
 
 local function guiParent()
 	local ok, ui = pcall(function() return gethui and gethui() end)
@@ -110,13 +102,13 @@ local function make(class, props, parent)
 	return object
 end
 
-local function corner(parent, radius)
-	return make("UICorner", { CornerRadius = radius or UDim.new(0, 6) }, parent)
+local function outline(parent, color)
+	return make("UIStroke", { Thickness = 1, Color = color or CONFIG.line, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, parent)
 end
 
 local function label(parent, text, props)
 	local object = make("TextLabel", {
-		BackgroundTransparency = 1, Font = Enum.Font.GothamBold, TextSize = 11, TextColor3 = CONFIG.muted,
+		BackgroundTransparency = 1, Font = CONFIG.font, TextSize = 11, TextColor3 = CONFIG.muted,
 		TextXAlignment = Enum.TextXAlignment.Left, Text = text,
 	}, parent)
 	for key, value in pairs(props or {}) do object[key] = value end
@@ -125,29 +117,31 @@ end
 
 local function button(parent, text, props)
 	local object = make("TextButton", {
-		BackgroundColor3 = CONFIG.off, BorderSizePixel = 0, AutoButtonColor = false,
-		Font = Enum.Font.GothamBold, TextSize = 11, TextColor3 = Color3.new(1, 1, 1), Text = text,
+		BackgroundColor3 = CONFIG.card, BorderSizePixel = 0, AutoButtonColor = false,
+		Font = CONFIG.font, TextSize = 12, TextColor3 = CONFIG.text, Text = text,
 	}, parent)
-	corner(object, UDim.new(0, 6))
+	outline(object)
 	for key, value in pairs(props or {}) do object[key] = value end
 	return object
+end
+
+local function fill(object, on, onColor)
+	object.BackgroundColor3 = on and (onColor or CONFIG.text) or CONFIG.card
+	object.TextColor3 = on and (onColor and Color3.new(1, 1, 1) or CONFIG.black) or CONFIG.text
 end
 
 local function textBox(parent, props)
 	local object = make("TextBox", {
 		BackgroundColor3 = CONFIG.card, BorderSizePixel = 0, ClearTextOnFocus = false, MultiLine = true,
-		TextWrapped = true, Font = Enum.Font.Code, TextSize = 11, TextColor3 = Color3.new(1, 1, 1),
-		PlaceholderColor3 = Color3.fromRGB(110, 116, 130), TextXAlignment = Enum.TextXAlignment.Left,
+		TextWrapped = true, Font = CONFIG.font, TextSize = 11, TextColor3 = CONFIG.text,
+		PlaceholderColor3 = CONFIG.muted, TextXAlignment = Enum.TextXAlignment.Left,
 		TextYAlignment = Enum.TextYAlignment.Top, Text = "",
 	}, parent)
-	corner(object, UDim.new(0, 8))
+	outline(object)
 	make("UIPadding", { PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8), PaddingTop = UDim.new(0, 6), PaddingBottom = UDim.new(0, 6) }, object)
 	for key, value in pairs(props or {}) do object[key] = value end
 	return object
 end
-
--- ── 3D-объекты в мире ─────────────────────────────────────────────────────────
--- Все привязаны к Terrain как к якорю, позиция задаётся в мировых координатах.
 
 local function adorn(class, props)
 	props.Adornee = terrain
@@ -163,12 +157,11 @@ end
 local function newBillboard(width)
 	local board = make("BillboardGui", {
 		Adornee = terrain, AlwaysOnTop = true, Size = UDim2.fromOffset(width or 240, 18),
-		LightInfluence = 0, MaxDistance = math.huge, ResetOnSpawn = false,
+		LightInfluence = 0, MaxDistance = math.huge, ResetOnSpawn = false, Enabled = false,
 	}, gui)
 	local text = make("TextLabel", {
-		BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1),
-		Font = Enum.Font.GothamBold, TextSize = 13, TextColor3 = CONFIG.accent,
-		TextStrokeTransparency = 0.35, TextStrokeColor3 = Color3.new(0, 0, 0), Text = "",
+		BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), Font = CONFIG.font, TextSize = 13,
+		TextColor3 = CONFIG.accent, TextStrokeTransparency = 0.4, TextStrokeColor3 = Color3.new(0, 0, 0), Text = "",
 	}, board)
 	return board, text
 end
@@ -177,79 +170,119 @@ local function setBillboardPosition(board, worldPosition)
 	board.StudsOffsetWorldSpace = worldPosition - terrain.Position
 end
 
-local standRing = adorn("CylinderHandleAdornment", {
-	Radius = CONFIG.standRadius, InnerRadius = CONFIG.standRadius - 0.18, Height = 0.1, Angle = 360,
-	Color3 = CONFIG.accent, Transparency = 0.1,
-})
-local standDisc = adorn("CylinderHandleAdornment", {
-	Radius = CONFIG.standRadius - 0.18, InnerRadius = 0, Height = 0.08, Angle = 360,
-	Color3 = CONFIG.accent, Transparency = 0.75,
-})
-local standPole = adorn("CylinderHandleAdornment", {
-	Radius = 0.06, InnerRadius = 0, Height = CONFIG.poleHeight, Angle = 360,
-	Color3 = CONFIG.accent, Transparency = 0.15,
-})
-local beam = adorn("CylinderHandleAdornment", {
-	Radius = 0.03, InnerRadius = 0, Height = 1, Angle = 360,
-	Color3 = CONFIG.accent, Transparency = 0.5,
-})
-local aimCore = adorn("SphereHandleAdornment", { Radius = 0.3, Color3 = CONFIG.accent, Transparency = 0.05 })
-local aimHalo = adorn("SphereHandleAdornment", { Radius = 0.9, Color3 = CONFIG.accent, Transparency = 0.8 })
-local standBoard, standLabel = newBillboard(260)
-local aimBoard, aimLabel = newBillboard(120)
-
-local worldObjects = { standRing, standDisc, standPole, beam, aimCore, aimHalo }
-
-local function setWorldVisible(visible)
-	for _, object in ipairs(worldObjects) do object.Visible = visible end
-	standBoard.Enabled, aimBoard.Enabled = visible, visible
+local function newWorld()
+	local world = {}
+	world.ring = adorn("CylinderHandleAdornment", {
+		Radius = CONFIG.standRadius, InnerRadius = CONFIG.standRadius - 0.18, Height = 0.1, Angle = 360,
+		Color3 = CONFIG.accent, Transparency = 0.1, Visible = false,
+	})
+	world.disc = adorn("CylinderHandleAdornment", {
+		Radius = CONFIG.standRadius - 0.18, InnerRadius = 0, Height = 0.08, Angle = 360,
+		Color3 = CONFIG.accent, Transparency = 0.8, Visible = false,
+	})
+	world.pole = adorn("CylinderHandleAdornment", {
+		Radius = 0.05, InnerRadius = 0, Height = CONFIG.poleHeight, Angle = 360,
+		Color3 = CONFIG.accent, Transparency = 0.2, Visible = false,
+	})
+	world.beam = adorn("CylinderHandleAdornment", {
+		Radius = 0.025, InnerRadius = 0, Height = 1, Angle = 360,
+		Color3 = CONFIG.accent, Transparency = 0.55, Visible = false,
+	})
+	world.core = adorn("SphereHandleAdornment", { Radius = 0.3, Color3 = CONFIG.accent, Transparency = 0.05, Visible = false })
+	world.halo = adorn("SphereHandleAdornment", { Radius = 0.9, Color3 = CONFIG.accent, Transparency = 0.85, Visible = false })
+	world.standBoard, world.standLabel = newBillboard(260)
+	world.aimBoard, world.aimLabel = newBillboard(120)
+	return world
 end
-setWorldVisible(false)
 
--- ── HUD (фиксированный на экране) ─────────────────────────────────────────────
+local function setWorldVisible(world, visible)
+	world.ring.Visible, world.disc.Visible, world.pole.Visible = visible, visible, visible
+	world.beam.Visible, world.core.Visible, world.halo.Visible = visible, visible, visible
+	world.standBoard.Enabled, world.aimBoard.Enabled = visible, visible
+end
+
+local function destroyWorld(world)
+	for _, object in pairs(world) do
+		if typeof(object) == "Instance" then pcall(function() object:Destroy() end) end
+	end
+end
+
+local UP_AXIS = Vector3.xAxis
+
+local function drawWorld(entry, standColor, aimColor, standText, aimText)
+	local world = entry.world
+	local ground = entry.ground
+	local ringCFrame = CFrame.lookAt(ground + Vector3.new(0, 0.06, 0), ground + Vector3.new(0, 1.06, 0), UP_AXIS)
+	setWorldCFrame(world.ring, ringCFrame)
+	setWorldCFrame(world.disc, ringCFrame)
+	setWorldCFrame(world.pole, CFrame.lookAt(ground + Vector3.new(0, CONFIG.poleHeight / 2, 0), ground + Vector3.new(0, CONFIG.poleHeight / 2 + 1, 0), UP_AXIS))
+	world.ring.Color3, world.disc.Color3, world.pole.Color3 = standColor, standColor, standColor
+
+	setBillboardPosition(world.standBoard, ground + Vector3.new(0, CONFIG.poleHeight + 0.8, 0))
+	world.standLabel.TextColor3 = standColor
+	world.standLabel.Text = standText
+
+	local aimPoint = entry.aim
+	local cameraDistance = (aimPoint - camera.CFrame.Position).Magnitude
+	local coreRadius = math.clamp(cameraDistance * 0.012, 0.25, 1.4)
+	world.core.Radius = coreRadius
+	world.halo.Radius = coreRadius * 3
+	setWorldCFrame(world.core, CFrame.new(aimPoint))
+	setWorldCFrame(world.halo, CFrame.new(aimPoint))
+	world.core.Color3, world.halo.Color3 = aimColor, aimColor
+
+	local eye = entry.stand + Vector3.new(0, CONFIG.eyeHeight, 0)
+	local length = (aimPoint - eye).Magnitude
+	if length > 0.01 then
+		world.beam.Height = length
+		setWorldCFrame(world.beam, CFrame.lookAt(eye:Lerp(aimPoint, 0.5), aimPoint))
+	end
+	world.beam.Color3 = aimColor
+
+	setBillboardPosition(world.aimBoard, aimPoint + Vector3.new(0, coreRadius * 3 + 0.9, 0))
+	world.aimLabel.TextColor3 = aimColor
+	world.aimLabel.Text = aimText
+
+	setWorldVisible(world, true)
+end
 
 local hud = make("Frame", { Name = "Hud", BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), Active = false }, gui)
 
-local centerRing = make("Frame", {
+local centerMark = make("Frame", {
 	BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
-	Size = UDim2.fromOffset(12, 12), Visible = false,
+	Size = UDim2.fromOffset(10, 10), Visible = false,
 }, hud)
-corner(centerRing, UDim.new(1, 0))
-make("UIStroke", { Thickness = 1, Color = Color3.new(1, 1, 1), Transparency = 0.6 }, centerRing)
+outline(centerMark, Color3.new(1, 1, 1))
 
 local function newHudLabel(position)
 	return make("TextLabel", {
-		BackgroundTransparency = 1, Size = UDim2.fromOffset(260, 16), AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = position, Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Color3.new(1, 1, 1),
-		TextStrokeTransparency = 0.35, TextStrokeColor3 = Color3.new(0, 0, 0), Text = "", Visible = false,
+		BackgroundTransparency = 1, Size = UDim2.fromOffset(280, 16), AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = position, Font = CONFIG.font, TextSize = 12, TextColor3 = CONFIG.text,
+		TextStrokeTransparency = 0.4, TextStrokeColor3 = Color3.new(0, 0, 0), Text = "", Visible = false,
 	}, hud)
 end
 
-local errorLabel = newHudLabel(UDim2.new(0.5, 0, 0.5, 30))
+local errorLabel = newHudLabel(UDim2.new(0.5, 0, 0.5, 28))
 local infoLabel = newHudLabel(UDim2.new(0.5, 0, 0, 36))
 
--- ── меню ──────────────────────────────────────────────────────────────────────
-
 local menu = make("Frame", {
-	Name = "Menu", AnchorPoint = Vector2.new(0.5, 0), BackgroundColor3 = CONFIG.bg, BackgroundTransparency = 0.03,
-	BorderSizePixel = 0, ClipsDescendants = true, Active = true, Visible = false,
+	Name = "Menu", AnchorPoint = Vector2.new(0.5, 0), BackgroundColor3 = CONFIG.bg, BorderSizePixel = 0,
+	ClipsDescendants = true, Active = true, Visible = false,
 }, gui)
-corner(menu, UDim.new(0, 14))
-make("UIStroke", { Thickness = 1, Color = CONFIG.stroke }, menu)
+outline(menu)
 
-label(menu, "LINEUP GUIDE", {
-	Position = UDim2.fromOffset(14, 8), Size = UDim2.fromOffset(160, 18), TextSize = 12, TextColor3 = Color3.new(1, 1, 1),
+label(menu, "lineup", {
+	Position = UDim2.fromOffset(12, 8), Size = UDim2.fromOffset(160, 18), TextSize = 12, TextColor3 = CONFIG.text,
 })
-local unloadButton = button(menu, "✕", {
-	Position = UDim2.new(1, -40, 0, 6), Size = UDim2.fromOffset(28, 22), BackgroundColor3 = Color3.fromRGB(70, 36, 40),
-	TextColor3 = CONFIG.bad, TextSize = 13,
+local unloadButton = button(menu, "x", {
+	Position = UDim2.new(1, -36, 0, 6), Size = UDim2.fromOffset(24, 22), TextColor3 = CONFIG.bad,
 })
-local statusLabel = label(menu, "", { Position = UDim2.fromOffset(14, 30), Size = UDim2.new(1, -28, 0, 16), TextSize = 11 })
+local statusLabel = label(menu, "", { Position = UDim2.fromOffset(12, 30), Size = UDim2.new(1, -24, 0, 16) })
 
 local body = make("ScrollingFrame", {
 	BackgroundTransparency = 1, BorderSizePixel = 0, Position = UDim2.fromOffset(0, 52), Size = UDim2.new(1, 0, 1, -52),
-	CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollBarThickness = 3,
-	ScrollBarImageColor3 = CONFIG.stroke, ScrollingDirection = Enum.ScrollingDirection.Y,
+	CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollBarThickness = 2,
+	ScrollBarImageColor3 = CONFIG.line, ScrollingDirection = Enum.ScrollingDirection.Y,
 }, menu)
 make("UIPadding", {
 	PaddingLeft = UDim.new(0, 12), PaddingRight = UDim.new(0, 12), PaddingTop = UDim.new(0, 2), PaddingBottom = UDim.new(0, 12),
@@ -265,67 +298,53 @@ local function section(height, autoY)
 	}, body)
 end
 
--- функции: AIM / SHOW слева, REC справа
-local functionRow = section(34)
+local functionRow = section(32)
 make("UIListLayout", {
 	FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder,
 }, functionRow)
-local aimButton = button(functionRow, "AIM: OFF", { Size = UDim2.new(1 / 3, -6, 1, 0), TextSize = 12, LayoutOrder = 1 })
-local showButton = button(functionRow, "SHOW: ON", { Size = UDim2.new(1 / 3, -6, 1, 0), TextSize = 12, LayoutOrder = 2 })
-local recButton = button(functionRow, "REC: OFF", { Size = UDim2.new(1 / 3, -6, 1, 0), TextSize = 12, LayoutOrder = 3 })
+local aimButton = button(functionRow, "aim off", { Size = UDim2.new(1 / 3, -6, 1, 0), LayoutOrder = 1 })
+local showButton = button(functionRow, "show on", { Size = UDim2.new(1 / 3, -6, 1, 0), LayoutOrder = 2 })
+local recButton = button(functionRow, "rec off", { Size = UDim2.new(1 / 3, -6, 1, 0), LayoutOrder = 3 })
 
--- вывод записей
 local outputSection = section(98)
-label(outputSection, "OUTPUT", { Size = UDim2.new(0.5, 0, 0, 22) })
-local copyButton = button(outputSection, "COPY", { Position = UDim2.new(1, -110, 0, 0), Size = UDim2.fromOffset(52, 22) })
-local clearButton = button(outputSection, "CLEAR", { Position = UDim2.new(1, -52, 0, 0), Size = UDim2.fromOffset(52, 22) })
+label(outputSection, "output", { Size = UDim2.new(0.5, 0, 0, 22) })
+local copyButton = button(outputSection, "copy", { Position = UDim2.new(1, -108, 0, 0), Size = UDim2.fromOffset(52, 22), TextSize = 11 })
+local clearButton = button(outputSection, "clear", { Position = UDim2.new(1, -52, 0, 0), Size = UDim2.fromOffset(52, 22), TextSize = 11 })
 local outputBox = textBox(outputSection, {
-	Position = UDim2.fromOffset(0, 26), Size = UDim2.new(1, 0, 0, 72),
-	PlaceholderText = "REC → GET: записанные конфиги появятся здесь",
+	Position = UDim2.fromOffset(0, 26), Size = UDim2.new(1, 0, 0, 72), PlaceholderText = "rec, then get",
 })
 
--- вставка чужих конфигов
 local pasteSection = section(70)
-label(pasteSection, "PASTE CONFIG", { Size = UDim2.new(0.5, 0, 0, 22) })
-local loadPasteButton = button(pasteSection, "ADD", { Position = UDim2.new(1, -52, 0, 0), Size = UDim2.fromOffset(52, 22), BackgroundColor3 = CONFIG.accent, TextColor3 = Color3.fromRGB(8, 22, 40) })
+label(pasteSection, "paste", { Size = UDim2.new(0.5, 0, 0, 22) })
+local addButton = button(pasteSection, "add", { Position = UDim2.new(1, -52, 0, 0), Size = UDim2.fromOffset(52, 22), TextSize = 11 })
 local pasteBox = textBox(pasteSection, {
-	Position = UDim2.fromOffset(0, 26), Size = UDim2.new(1, 0, 0, 44),
-	PlaceholderText = "вставь сюда конфиг (LG1|...) и нажми ADD",
+	Position = UDim2.fromOffset(0, 26), Size = UDim2.new(1, 0, 0, 44), PlaceholderText = "LG1|...",
 })
 
--- список конфигов
 local configSection = section(0, true)
 make("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, configSection)
-local countLabel = label(configSection, "CONFIGS", { Size = UDim2.new(1, 0, 0, 18), LayoutOrder = 1 })
+local countLabel = label(configSection, "configs", { Size = UDim2.new(1, 0, 0, 18), LayoutOrder = 1 })
 local listFrame = make("Frame", {
 	BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = 2,
 }, configSection)
 make("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }, listFrame)
 
--- белая полоска: тап открывает и закрывает меню
 local handle = make("TextButton", {
 	Name = "Handle", AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 0), Size = UDim2.fromOffset(150, 26),
 	BackgroundTransparency = 1, Text = "", AutoButtonColor = false,
 }, gui)
-local handleBar = make("Frame", {
-	AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 7), Size = UDim2.fromOffset(60, 5),
-	BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 0.05, BorderSizePixel = 0,
+make("Frame", {
+	AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 8), Size = UDim2.fromOffset(56, 3),
+	BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0,
 }, handle)
-corner(handleBar, UDim.new(1, 0))
-make("UIStroke", { Thickness = 1, Color = Color3.new(0, 0, 0), Transparency = 0.65 }, handleBar)
 
--- плавающая кнопка GET (видна, только когда включён REC)
 local getButton = make("TextButton", {
-	Name = "Get", Position = UDim2.new(1, -100, 0.5, -24), Size = UDim2.fromOffset(88, 48), Visible = false,
-	BackgroundColor3 = CONFIG.good, BorderSizePixel = 0, AutoButtonColor = false, Font = Enum.Font.GothamBold,
-	TextSize = 17, TextColor3 = Color3.fromRGB(10, 30, 16), Text = "GET",
+	Name = "Get", Position = UDim2.new(1, -100, 0.5, -22), Size = UDim2.fromOffset(88, 44), Visible = false,
+	BackgroundColor3 = CONFIG.text, BorderSizePixel = 0, AutoButtonColor = false, Font = CONFIG.font,
+	TextSize = 15, TextColor3 = CONFIG.black, Text = "get",
 }, gui)
-corner(getButton, UDim.new(0, 12))
-make("UIStroke", { Thickness = 2, Color = Color3.fromRGB(10, 30, 16), Transparency = 0.5 }, getButton)
 
--- ── положение меню ────────────────────────────────────────────────────────────
-
-local TWEEN_INFO = TweenInfo.new(0.28, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+local TWEEN_INFO = TweenInfo.new(0.26, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
 local menuWidth, menuHeight = 460, 320
 local MENU_TOP = 12
 
@@ -354,15 +373,13 @@ end
 local function layoutMenu()
 	local view = camera and camera.ViewportSize or Vector2.new(800, 400)
 	if view.X < 100 then view = Vector2.new(800, 400) end
-	menuWidth = math.clamp(view.X - 24, 300, 480)
-	menuHeight = math.clamp(view.Y - 70, 200, 340)
+	menuWidth = math.clamp(view.X - 24, 300, 460)
+	menuHeight = math.clamp(view.Y - 70, 200, 330)
 	menu.Size = UDim2.fromOffset(menuWidth, menuHeight)
 	applyMenuState(false)
 end
 layoutMenu()
 if camera then bind(camera:GetPropertyChangedSignal("ViewportSize"), layoutMenu) end
-
--- ── статус и кнопки ───────────────────────────────────────────────────────────
 
 local statusToken = 0
 local function setStatus(text, color)
@@ -376,22 +393,15 @@ local function setStatus(text, color)
 end
 
 local function paintButtons()
-	aimButton.Text = autoAim and "AIM: ON" or "AIM: OFF"
-	aimButton.BackgroundColor3 = autoAim and CONFIG.good or CONFIG.off
-	aimButton.TextColor3 = autoAim and Color3.fromRGB(10, 30, 16) or Color3.new(1, 1, 1)
-	showButton.Text = showOn and "SHOW: ON" or "SHOW: OFF"
-	showButton.BackgroundColor3 = showOn and CONFIG.accent or CONFIG.off
-	showButton.TextColor3 = showOn and Color3.fromRGB(8, 22, 40) or Color3.new(1, 1, 1)
-	recButton.Text = recOn and "● REC: ON" or "REC: OFF"
-	recButton.BackgroundColor3 = recOn and CONFIG.bad or CONFIG.off
-	recButton.TextColor3 = Color3.new(1, 1, 1)
+	aimButton.Text = autoAim and "aim on" or "aim off"
+	fill(aimButton, autoAim)
+	showButton.Text = showOn and "show on" or "show off"
+	fill(showButton, showOn)
+	recButton.Text = recOn and "rec on" or "rec off"
+	fill(recButton, recOn, CONFIG.bad)
 	getButton.Visible = recOn
 end
 paintButtons()
-
--- ── конфиги: формат, список, загрузка ─────────────────────────────────────────
--- Формат одной записи (одна строка, её можно копировать и вставлять):
--- LG1|имя|placeId|стойка x,y,z|земля x,y,z|прицел x,y,z
 
 local function fmtVec(v)
 	return ("%.3f,%.3f,%.3f"):format(v.X, v.Y, v.Z)
@@ -416,17 +426,28 @@ local function parseVec(text)
 end
 
 local function paintToggle(entry)
-	entry.toggle.Text = entry.enabled and "ON" or "LOAD"
-	entry.toggle.BackgroundColor3 = entry.enabled and CONFIG.good or CONFIG.accent
-	entry.toggle.TextColor3 = Color3.fromRGB(8, 22, 40)
+	entry.toggle.Text = entry.enabled and "on" or "load"
+	fill(entry.toggle, entry.enabled)
 end
 
 local function refreshCount()
-	countLabel.Text = ("CONFIGS (%d)"):format(#configs)
+	countLabel.Text = ("configs %d"):format(#configs)
+end
+
+local function setEnabled(entry, state)
+	entry.enabled = state and true or false
+	if entry.enabled and not entry.world then
+		entry.world = newWorld()
+	elseif not entry.enabled and entry.world then
+		destroyWorld(entry.world)
+		entry.world = nil
+	end
+	if not entry.enabled and lockedEntry == entry then resetAuto() end
+	if entry.toggle then paintToggle(entry) end
 end
 
 local function removeConfig(entry)
-	entry.enabled = false
+	setEnabled(entry, false)
 	for index, other in ipairs(configs) do
 		if other == entry then
 			table.remove(configs, index)
@@ -447,43 +468,39 @@ local function addConfig(data, enabled)
 	local entry = {
 		name = cleanName(data.name), item = data.item or "", note = data.note or "",
 		stand = data.stand, ground = data.ground, aim = data.aim,
-		placeId = data.placeId or game.PlaceId, key = key, enabled = enabled and true or false,
+		placeId = data.placeId or game.PlaceId, key = key, enabled = false,
 	}
 
 	rowOrder += 1
 	local row = make("Frame", {
 		BackgroundColor3 = CONFIG.card, BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 34), LayoutOrder = rowOrder,
 	}, listFrame)
-	corner(row, UDim.new(0, 8))
+	outline(row)
 	local mismatch = entry.placeId ~= game.PlaceId
 	label(row, entry.name, {
 		Position = UDim2.fromOffset(10, 3), Size = UDim2.new(1, -112, 0, 16), TextSize = 12,
-		TextColor3 = mismatch and CONFIG.warn or Color3.new(1, 1, 1), TextTruncate = Enum.TextTruncate.AtEnd,
+		TextColor3 = mismatch and CONFIG.warn or CONFIG.text, TextTruncate = Enum.TextTruncate.AtEnd,
 	})
-	entry.sub = label(row, mismatch and "другая карта" or "—", {
+	entry.sub = label(row, mismatch and "other map" or "-", {
 		Position = UDim2.fromOffset(10, 19), Size = UDim2.new(1, -112, 0, 12), TextSize = 10,
 		TextColor3 = mismatch and CONFIG.warn or CONFIG.muted,
 	})
-	entry.toggle = button(row, "LOAD", { Position = UDim2.new(1, -92, 0.5, -12), Size = UDim2.fromOffset(56, 24) })
-	local deleteButton = button(row, "×", {
-		Position = UDim2.new(1, -32, 0.5, -12), Size = UDim2.fromOffset(26, 24),
-		BackgroundColor3 = Color3.fromRGB(70, 36, 40), TextColor3 = CONFIG.bad, TextSize = 14,
+	entry.toggle = button(row, "load", { Position = UDim2.new(1, -92, 0.5, -12), Size = UDim2.fromOffset(54, 24), TextSize = 11 })
+	local deleteButton = button(row, "x", {
+		Position = UDim2.new(1, -32, 0.5, -12), Size = UDim2.fromOffset(26, 24), TextColor3 = CONFIG.bad, TextSize = 11,
 	})
 	entry.row = row
 	entry.mismatch = mismatch
-	paintToggle(entry)
 
 	bind(entry.toggle.Activated, function()
-		entry.enabled = not entry.enabled
-		if not entry.enabled and lockedEntry == entry then resetAuto() end
-		paintToggle(entry)
+		setEnabled(entry, not entry.enabled)
 	end)
 	bind(deleteButton.Activated, function()
-		if lockedEntry == entry then resetAuto() end
 		removeConfig(entry)
 	end)
 
 	configs[#configs + 1] = entry
+	setEnabled(entry, enabled)
 	refreshCount()
 	return entry
 end
@@ -492,7 +509,7 @@ local function loadPasted()
 	local text = pasteBox.Text
 	local total = select(2, text:gsub("LG1|", ""))
 	if total == 0 then
-		setStatus("в поле нет конфига (должен начинаться с LG1|)", CONFIG.warn)
+		setStatus("no config in the field", CONFIG.warn)
 		return
 	end
 	local added, duplicates = 0, 0
@@ -505,19 +522,17 @@ local function loadPasted()
 	end
 	local bad = total - added - duplicates
 	if added > 0 then pasteBox.Text = "" end
-	local message = ("добавлено: %d — нажми LOAD у нужного"):format(added)
-	if duplicates > 0 then message = message .. (", дубликатов: %d"):format(duplicates) end
-	if bad > 0 then message = message .. (", битых: %d"):format(bad) end
+	local message = ("added %d"):format(added)
+	if duplicates > 0 then message = message .. (", duplicates %d"):format(duplicates) end
+	if bad > 0 then message = message .. (", broken %d"):format(bad) end
 	setStatus(message, (added > 0 and CONFIG.good) or CONFIG.warn)
 end
-
--- ── запись (REC → GET) ────────────────────────────────────────────────────────
 
 local function recordLineup()
 	local character = localPlayer.Character
 	local root = character and character:FindFirstChild("HumanoidRootPart")
 	if not root then
-		setStatus("нет персонажа", CONFIG.warn)
+		setStatus("no character", CONFIG.warn)
 		return
 	end
 	camera = workspaceService.CurrentCamera or camera
@@ -538,23 +553,19 @@ local function recordLineup()
 	local entry = addConfig({ name = "Rec " .. recCount, placeId = game.PlaceId, stand = stand, ground = ground, aim = aim }, true)
 	if not entry then
 		recCount -= 1
-		setStatus("такая запись уже есть", CONFIG.warn)
+		setStatus("already saved", CONFIG.warn)
 		return
 	end
 
-	local line = serialize(entry)
-	outputBox.Text = (outputBox.Text ~= "" and (outputBox.Text .. "\n") or "") .. line
-	setStatus(entry.name .. " сохранён" .. (hit and "" or " (прицел в небо: точка далеко)"), CONFIG.good)
+	outputBox.Text = (outputBox.Text ~= "" and (outputBox.Text .. "\n") or "") .. serialize(entry)
+	setStatus(entry.name .. " saved" .. (hit and "" or " (aim point is far)"), CONFIG.good)
 
-	getButton.Text = "SAVED"
+	getButton.Text = "saved"
 	task.delay(0.7, function()
-		if getButton.Parent then getButton.Text = "GET" end
+		if getButton.Parent then getButton.Text = "get" end
 	end)
 end
 
--- ── геометрия ─────────────────────────────────────────────────────────────────
-
--- Сколько довернуть: вправо / вверх, в градусах.
 local function aimError(position)
 	local cf = camera.CFrame
 	local direction = position - cf.Position
@@ -563,7 +574,6 @@ local function aimError(position)
 	return math.deg(math.atan2(rel.X, -rel.Z)), math.deg(math.asin(math.clamp(rel.Y, -1, 1)))
 end
 
--- Угол между взглядом камеры и направлением на точку, в градусах.
 local function aimAngle(position)
 	local direction = position - camera.CFrame.Position
 	if direction.Magnitude < 1e-3 then return 0 end
@@ -574,7 +584,6 @@ local function horizontalDistance(root, point)
 	return Vector3.new(root.Position.X - point.X, 0, root.Position.Z - point.Z).Magnitude
 end
 
--- Ближайшая из включённых (LOAD → ON) записей.
 local function nearestLineup(root)
 	local best, bestDist
 	for _, entry in ipairs(configs) do
@@ -589,21 +598,19 @@ end
 local function refreshDistances(root)
 	for _, entry in ipairs(configs) do
 		if entry.sub and not entry.mismatch then
-			entry.sub.Text = root and ("%.0f st"):format(horizontalDistance(root, entry.stand)) or "—"
+			entry.sub.Text = root and ("%.0f st"):format(horizontalDistance(root, entry.stand)) or "-"
 		end
 	end
 end
 
 local function hideAll()
-	setWorldVisible(false)
-	centerRing.Visible = false
+	for _, entry in ipairs(configs) do
+		if entry.world then setWorldVisible(entry.world, false) end
+	end
+	centerMark.Visible = false
 	errorLabel.Visible = false
 	infoLabel.Visible = false
 end
-
-local UP_AXIS = Vector3.xAxis -- любой вектор, не параллельный оси Y: нужен для lookAt вдоль Y
-
--- ── кадр ──────────────────────────────────────────────────────────────────────
 
 local function frame()
 	camera = workspaceService.CurrentCamera or camera
@@ -622,14 +629,12 @@ local function frame()
 	local entry, standDistance = nearestLineup(root)
 	if not entry then hideAll() return end
 
-	-- Пока AIM включён, запись фиксируется: две точки рядом, ближайшая могла бы переключиться на ходу.
 	if autoAim then
 		lockedEntry = lockedEntry or entry
 		entry = lockedEntry
 		if root then standDistance = horizontalDistance(root, entry.stand) end
 	end
 
-	-- Автоход: персонаж идёт на точку стойки и останавливается на ней.
 	if autoAim and root then
 		local humanoid = character:FindFirstChildOfClass("Humanoid")
 		if humanoid and humanoid.Health > 0 and not gaveUp then
@@ -654,8 +659,6 @@ local function frame()
 		end
 	end
 
-	-- Авто-наводка: камера плавно поворачивается так, чтобы точка оказалась ровно в центре экрана.
-	-- Поворот хранится у нас, позиция берётся у камеры — камера игры не затирает наводку.
 	if autoAim then
 		local cf = camera.CFrame
 		local origin = cf.Position
@@ -675,57 +678,29 @@ local function frame()
 	local aimed = aimAngle(entry.aim) <= CONFIG.aimToleranceDeg
 	local standColor = standOk and CONFIG.good or CONFIG.accent
 	local aimColor = (aimed and standOk) and CONFIG.good or (aimed and CONFIG.warn or CONFIG.accent)
-
-	setWorldVisible(true)
-	centerRing.Visible = true
-
-	-- где встать: кольцо на земле + столб, всё в мировых координатах
-	local ground = entry.ground
-	local ringCFrame = CFrame.lookAt(ground + Vector3.new(0, 0.06, 0), ground + Vector3.new(0, 1.06, 0), UP_AXIS)
-	setWorldCFrame(standRing, ringCFrame)
-	setWorldCFrame(standDisc, ringCFrame)
-	setWorldCFrame(standPole, CFrame.lookAt(ground + Vector3.new(0, CONFIG.poleHeight / 2, 0), ground + Vector3.new(0, CONFIG.poleHeight / 2 + 1, 0), UP_AXIS))
-	standRing.Color3, standDisc.Color3, standPole.Color3 = standColor, standColor, standColor
-
-	local topOfPole = ground + Vector3.new(0, CONFIG.poleHeight + 0.8, 0)
-	setBillboardPosition(standBoard, topOfPole)
 	local extra = (entry.item ~= "" and (" | " .. entry.item) or "") .. (entry.note ~= "" and (" | " .. entry.note) or "")
-	standLabel.TextColor3 = standColor
-	standLabel.Text = (standOk and "STAND OK" or ("STAND HERE  %.1f st"):format(standDistance)) .. extra
+	local standText = (standOk and "stand ok" or ("stand here %.1f"):format(standDistance)) .. extra
 
-	-- куда навестись: шар в точке прицела + луч от глаз стойки до неё
-	local aimPoint = entry.aim
-	local cameraDistance = (aimPoint - camera.CFrame.Position).Magnitude
-	local coreRadius = math.clamp(cameraDistance * 0.012, 0.25, 1.4)
-	aimCore.Radius = coreRadius
-	aimHalo.Radius = coreRadius * 3
-	setWorldCFrame(aimCore, CFrame.new(aimPoint))
-	setWorldCFrame(aimHalo, CFrame.new(aimPoint))
-	aimCore.Color3, aimHalo.Color3 = aimColor, aimColor
+	centerMark.Visible = true
 
-	local eye = entry.stand + Vector3.new(0, CONFIG.eyeHeight, 0)
-	local length = (aimPoint - eye).Magnitude
-	if length > 0.01 then
-		beam.Height = length
-		setWorldCFrame(beam, CFrame.lookAt(eye:Lerp(aimPoint, 0.5), aimPoint))
+	for _, other in ipairs(configs) do
+		if other.enabled and other.world then
+			if other == entry then
+				drawWorld(other, standColor, aimColor, standText, aimed and "aimed" or "aim here")
+			else
+				drawWorld(other, CONFIG.dim, CONFIG.dim, other.name, "")
+			end
+		end
 	end
-	beam.Color3 = aimColor
 
-	setBillboardPosition(aimBoard, aimPoint + Vector3.new(0, coreRadius * 3 + 0.9, 0))
-	aimLabel.TextColor3 = aimColor
-	aimLabel.Text = aimed and "AIMED" or "AIM HERE"
-
-	-- подсказка в центре экрана: на сколько довернуть
-	local yawError, pitchError = aimError(aimPoint)
-	errorLabel.Text = aimed and "" or ("turn %s %.1f°  %s %.1f°"):format(
+	local yawError, pitchError = aimError(entry.aim)
+	errorLabel.Text = aimed and "" or ("%s %.1f  %s %.1f"):format(
 		yawError >= 0 and "right" or "left", math.abs(yawError), pitchError >= 0 and "up" or "down", math.abs(pitchError))
 	errorLabel.Visible = not aimed
 
-	infoLabel.Text = entry.name .. (walking and "  — WALKING" or "") .. (standOk and aimed and "  — READY" or "")
+	infoLabel.Text = entry.name .. (walking and "  walking" or "") .. (standOk and aimed and "  ready" or "")
 	infoLabel.Visible = true
 end
-
--- ── управление ────────────────────────────────────────────────────────────────
 
 local function cleanup()
 	pcall(function() runService:UnbindFromRenderStep(BIND_NAME) end)
@@ -764,17 +739,17 @@ end)
 bind(recButton.Activated, function()
 	recOn = not recOn
 	paintButtons()
-	setStatus(recOn and "REC включён: закрой меню и жми GET там, где нужно" or "REC выключен", recOn and CONFIG.bad or CONFIG.muted)
+	setStatus(recOn and "rec on: close the menu and press get" or "rec off", recOn and CONFIG.bad or CONFIG.muted)
 end)
 
 bind(copyButton.Activated, function()
 	if outputBox.Text == "" then
-		setStatus("OUTPUT пуст", CONFIG.warn)
+		setStatus("output is empty", CONFIG.warn)
 	elseif clipboardWrite then
 		local ok = pcall(clipboardWrite, outputBox.Text)
-		setStatus(ok and "скопировано" or "не удалось скопировать", ok and CONFIG.good or CONFIG.warn)
+		setStatus(ok and "copied" or "copy failed", ok and CONFIG.good or CONFIG.warn)
 	else
-		setStatus("нет буфера: выдели текст в OUTPUT и скопируй вручную", CONFIG.warn)
+		setStatus("no clipboard: select the text and copy by hand", CONFIG.warn)
 	end
 end)
 
@@ -782,10 +757,9 @@ bind(clearButton.Activated, function()
 	outputBox.Text = ""
 end)
 
-bind(loadPasteButton.Activated, loadPasted)
+bind(addButton.Activated, loadPasted)
 bind(unloadButton.Activated, cleanup)
 
--- Перетаскивание кнопки GET. Тап после перетаскивания не считается нажатием.
 do
 	local dragInput, dragStart, startPosition
 	local dragMoved = false
@@ -821,16 +795,14 @@ do
 	end)
 end
 
--- Записи по умолчанию сразу включены.
 for _, data in ipairs(DEFAULTS) do
 	data.placeId = PLACE_ID
 	addConfig(data, true)
 end
 if game.PlaceId ~= PLACE_ID then
-	setStatus("записи по умолчанию сняты на другой карте — точки могут не совпасть", CONFIG.warn)
+	setStatus("default configs were recorded on another map", CONFIG.warn)
 end
 
--- Самым последним в кадре: после камеры игры, чтобы наводка не перебивалась.
 runService:BindToRenderStep(BIND_NAME, Enum.RenderPriority.Last.Value, function()
 	local ok, err = pcall(frame)
 	if not ok then warn("[LineupGuide] " .. tostring(err)) end
